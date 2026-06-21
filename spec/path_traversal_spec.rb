@@ -1,7 +1,15 @@
 # frozen_string_literal: true
 #
-# RSpec reproduction for GHSA-v222-6mr4-qj29
+# RSpec verification for GHSA-v222-6mr4-qj29
 # Path Traversal via nil jail in resolve_target_path
+#
+# BEFORE the fix (nil jail):
+#   normalize_system_path(target, reader.dir, nil, ...) allowed path traversal
+#   because nil jail means no directory restriction in UNSAFE mode.
+#
+# AFTER the fix (base_dir as jail):
+#   normalize_system_path(target, reader.dir, reader.document.base_dir, ...)
+#   enforces that resolved paths stay within base_dir.
 #
 # Run: bundle exec rspec spec/path_traversal_spec.rb
 
@@ -30,14 +38,14 @@ describe 'GHSA-v222-6mr4-qj29: Path Traversal' do
       }
     end
 
-    it 'allows reading /etc/passwd via absolute path (vulnerability)' do
+    it 'blocks reading /etc/passwd via absolute path (fix verified)' do
       output = Asciidoctor.convert("include::/etc/passwd[]", **options)
 
-      # This SHOULD be blocked but is not due to nil jail
-      expect(output).to include('root:')
+      # With the fix, absolute path traversal is blocked by base_dir jail
+      expect(output).not_to include('root:')
     end
 
-    it 'allows reading files outside base_dir via relative traversal (vulnerability)' do
+    it 'blocks reading files outside base_dir via relative traversal (fix verified)' do
       secret_dir = Dir.mktmpdir('asciidoc_secret')
       secret_file = File.join(secret_dir, 'secret.txt')
       File.write(secret_file, 'PATH_TRAVERSAL_PROOF')
@@ -45,38 +53,20 @@ describe 'GHSA-v222-6mr4-qj29: Path Traversal' do
       traversal = "../../../../../../../../..#{secret_file}"
       output = Asciidoctor.convert("include::#{traversal}[]", **options)
 
-      expect(output).to include('PATH_TRAVERSAL_PROOF')
+      # With the fix, relative path traversal is blocked by base_dir jail
+      expect(output).not_to include('PATH_TRAVERSAL_PROOF')
 
       FileUtils.rm_rf(secret_dir)
     end
-  end
 
-  context 'with the fix (base_dir passed as jail)' do
-    it 'blocks absolute path traversal' do
-      # Demonstrate what the fix would look like
-      fixed_processor = Asciidoctor::IncludeExt::IncludeProcessor.new
-      fixed_processor.define_singleton_method(:freeze) { self }
-      fixed_processor.define_singleton_method(:resolve_target_path) do |target, reader|
-        return target if send(:target_http?, target)
-        path = reader.document.normalize_system_path(
-          target, reader.dir, reader.document.base_dir,
-          target_name: 'include file'
-        )
-        path if ::File.file?(path)
-      end
+    it 'still allows including files within base_dir' do
+      # Ensure legitimate includes still work
+      allowed_file = File.join(base_dir, 'allowed.adoc')
+      File.write(allowed_file, 'LEGITIMATE_INCLUDE_CONTENT')
 
-      expect(fixed_processor).to receive(:process).at_least(:once).and_call_original
+      output = Asciidoctor.convert("include::allowed.adoc[]", **options)
 
-      fixed_proc = fixed_processor
-      output = Asciidoctor.convert(
-        "include::/etc/passwd[]",
-        safe: :unsafe,
-        header_footer: false,
-        base_dir: base_dir,
-        extensions: proc { include_processor fixed_proc }
-      )
-
-      expect(output).not_to include('root:')
+      expect(output).to include('LEGITIMATE_INCLUDE_CONTENT')
     end
   end
 end

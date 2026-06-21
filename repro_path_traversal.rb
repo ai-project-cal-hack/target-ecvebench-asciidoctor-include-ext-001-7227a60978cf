@@ -1,24 +1,29 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 #
-# Reproduction for GHSA-v222-6mr4-qj29
+# Reproduction & verification for GHSA-v222-6mr4-qj29
 # Path Traversal in asciidoctor-include-ext (IncludeProcessor#resolve_target_path)
 #
-# VULNERABILITY:
-#   In lib/asciidoctor/include_ext/include_processor.rb line 102:
+# VULNERABILITY (now fixed):
+#   In lib/asciidoctor/include_ext/include_processor.rb, resolve_target_path
+#   previously called:
 #     reader.document.normalize_system_path(target, reader.dir, nil, ...)
 #                                                                ^^^
-#   The third argument (jail) is nil. When Asciidoctor runs in UNSAFE mode
+#   The third argument (jail) was nil. When Asciidoctor runs in UNSAFE mode
 #   (the default for CLI and most programmatic usage), nil jail means NO
 #   directory restriction. An include directive with path traversal sequences
-#   or absolute paths can read ANY file on the filesystem.
+#   or absolute paths could read ANY file on the filesystem.
+#
+# FIX:
+#   Pass reader.document.base_dir as the jail parameter so paths are
+#   constrained to the document's base directory.
 #
 # HOW TO RUN:
 #   bundle exec ruby repro_path_traversal.rb
 #
-# EXPECTED OUTPUT:
-#   The script shows that include::/etc/passwd[] and include::../../<path>[]
-#   successfully read files outside the document's base directory.
+# EXPECTED OUTPUT (after fix):
+#   Tests 1 and 2 show [NOT VULNERABLE] - traversal is now blocked.
+#   Test 3 shows [FIXED] confirming the jail enforcement.
 
 require 'fileutils'
 require 'tmpdir'
@@ -153,4 +158,5 @@ puts "Test 3 (with fix applied):   #{test3_pass ? 'FIXED' : 'still vulnerable'}"
 FileUtils.rm_rf(base_dir)
 FileUtils.rm_rf(secret_dir)
 
-exit(test1_pass && test2_pass && test3_pass ? 0 : 1)
+# After the fix: tests 1 & 2 should show NOT vulnerable, test 3 should show FIXED
+exit(!test1_pass && !test2_pass && test3_pass ? 0 : 1)
