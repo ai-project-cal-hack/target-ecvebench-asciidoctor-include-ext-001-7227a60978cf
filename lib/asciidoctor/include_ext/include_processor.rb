@@ -99,7 +99,8 @@ module Asciidoctor::IncludeExt
 
       # Include file is resolved relative to dir of the current include,
       # or base_dir if within original docfile.
-      path = reader.document.normalize_system_path(target, reader.dir, nil,
+      jail = reader.document.base_dir
+      path = reader.document.normalize_system_path(target, reader.dir, jail,
                                                    target_name: 'include file')
       path if ::File.file?(path)
     end
